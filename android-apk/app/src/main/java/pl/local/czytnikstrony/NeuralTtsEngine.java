@@ -20,6 +20,7 @@ import java.io.File;
 
 import kotlin.jvm.functions.Function1;
 import java.util.ArrayList;
+import java.util.Arrays;
 import java.util.Collections;
 import java.util.List;
 import java.util.concurrent.ArrayBlockingQueue;
@@ -173,6 +174,7 @@ final class NeuralTtsEngine implements SpeechEngine {
         }
         String spoken = SpokenText.forSpeech(text, lang);
         if (!spoken.matches("(?s).*[\\p{L}\\d].*")) return;   // same znaki — nie ma czego czytać
+        cb.trimRate = engine.sampleRate();
         // Zdanie po zdaniu: szybszy start, a stop i przewijanie nie czekają na cały fragment.
         for (String part : sentences(spoken)) {
             if (cb.session.cancelled) return;
@@ -189,6 +191,15 @@ final class NeuralTtsEngine implements SpeechEngine {
             // Wolniejszy telefon: mniej kroków, żeby synteza nadążała za czytaniem bez przerw.
             if (length > 1 && took > 0.7 * length && steps > STEPS_MIN) steps = Math.max(STEPS_MIN, steps - 2);
         }
+    }
+
+    /** Supertonic dodaje ~0,5 s ciszy z obu stron zdania; zostawiamy naturalną pauzę ok. 0,35 s. */
+    static float[] trimSilence(float[] x, int rate) {
+        int a = 0, b = x.length;
+        while (a < b && Math.abs(x[a]) < 0.01f) a++;
+        while (b > a && Math.abs(x[b - 1]) < 0.01f) b--;
+        if (a == b) return new float[0];
+        return Arrays.copyOfRange(x, Math.max(0, a - rate / 12), Math.min(x.length, b + rate * 27 / 100));
     }
 
     /** Dzieli na zdania; bardzo krótkie dokleja do następnego, bo osobno brzmią nienaturalnie. */
@@ -215,6 +226,7 @@ final class NeuralTtsEngine implements SpeechEngine {
     private static final class SamplesCallback implements Function1<float[], Integer> {
         private final Session session;
         private final int chunk;
+        int trimRate = 0;    // > 0: przytnij ciszę na brzegach (częstotliwość próbkowania)
         long waitedNs = 0;   // czekanie na miejsce w kolejce (nie liczy się do szybkości syntezy)
 
         SamplesCallback(Session session, int chunk) { this.session = session; this.chunk = chunk; }
@@ -223,7 +235,7 @@ final class NeuralTtsEngine implements SpeechEngine {
         public Integer invoke(float[] samples) {
             try {
                 if (session.cancelled || samples == null) return 0;
-                Segment seg = new Segment(chunk, samples.clone(), false);
+                Segment seg = new Segment(chunk, trimRate > 0 ? trimSilence(samples, trimRate) : samples.clone(), false);
                 long t0 = System.nanoTime();
                 while (!session.cancelled && !session.queue.offer(seg, 200, TimeUnit.MILLISECONDS)) { /* czekaj */ }
                 waitedNs += System.nanoTime() - t0;
