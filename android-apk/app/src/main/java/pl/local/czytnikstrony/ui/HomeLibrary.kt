@@ -83,7 +83,7 @@ fun HomeScreen(state: AppState) {
     val ctx = state.activity
     val history = state.library.history()
     val cont = state.library.lastUnfinished()?.takeIf { it.id != r.articleId || !r.isActive }
-    val hasNeural = VoiceCatalog.MODELS.any { VoiceCatalog.isInstalled(ctx, it.id) }
+    val hasNeural = VoiceCatalog.hasAnyNatural(ctx)
 
     LazyColumn(
         Modifier.fillMaxSize(),
@@ -215,8 +215,8 @@ private fun LoadingCard(domain: String, progress: Int, onCancel: () -> Unit) {
 @Composable
 private fun VoiceOnboardingCard(state: AppState) {
     @Suppress("UNUSED_VARIABLE") val t = state.voiceTick
-    val gosia = VoiceCatalog.find(state.activity, "vits-piper-pl_PL-gosia-medium") ?: return
-    val p = VoiceCatalog.progressOf(gosia.id)
+    val pack = VoiceCatalog.SUPERTONIC_PACK
+    val p = VoiceCatalog.progressOf(pack.id)
     Card(
         shape = RoundedCornerShape(24.dp),
         colors = CardDefaults.cardColors(containerColor = MaterialTheme.colorScheme.primaryContainer)
@@ -229,7 +229,7 @@ private fun VoiceOnboardingCard(state: AppState) {
                     color = MaterialTheme.colorScheme.onPrimaryContainer, fontWeight = FontWeight.SemiBold)
             }
             Spacer(Modifier.height(6.dp))
-            Text("Pobierz neuronowy głos Piper — brzmi jak lektor i działa bez internetu.",
+            Text("Pobierz 10 naturalnych głosów (5 kobiecych i 5 męskich). Czytają po polsku i angielsku, bez internetu.",
                 style = MaterialTheme.typography.bodyMedium, color = MaterialTheme.colorScheme.onPrimaryContainer)
             Spacer(Modifier.height(14.dp))
             if (p != null) {
@@ -242,10 +242,10 @@ private fun VoiceOnboardingCard(state: AppState) {
                     style = MaterialTheme.typography.bodySmall, color = MaterialTheme.colorScheme.onPrimaryContainer)
             } else {
                 Row(horizontalArrangement = Arrangement.spacedBy(8.dp)) {
-                    Button(onClick = { VoiceCatalog.download(state.activity, gosia); state.voiceTick++ }) {
+                    Button(onClick = { VoiceCatalog.download(state.activity, pack); state.voiceTick++ }) {
                         Icon(Icons.Rounded.Download, null, Modifier.size(18.dp))
                         Spacer(Modifier.width(6.dp))
-                        Text("Pobierz Gosię (~${gosia.approxMb} MB)")
+                        Text("Pobierz (~${pack.approxMb} MB)")
                     }
                     TextButton(onClick = { state.tab = 2 }) { Text("Inne głosy") }
                 }

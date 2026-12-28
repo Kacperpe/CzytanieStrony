@@ -8,21 +8,26 @@ import android.media.AudioTrack;
 import android.os.Handler;
 import android.os.Looper;
 
+import com.k2fsa.sherpa.onnx.GeneratedAudio;
+import com.k2fsa.sherpa.onnx.GenerationConfig;
 import com.k2fsa.sherpa.onnx.OfflineTts;
 import com.k2fsa.sherpa.onnx.OfflineTtsConfig;
 import com.k2fsa.sherpa.onnx.OfflineTtsModelConfig;
+import com.k2fsa.sherpa.onnx.OfflineTtsSupertonicModelConfig;
 import com.k2fsa.sherpa.onnx.OfflineTtsVitsModelConfig;
 
 import java.io.File;
 
 import kotlin.jvm.functions.Function1;
+import java.util.ArrayList;
+import java.util.Collections;
 import java.util.List;
 import java.util.concurrent.ArrayBlockingQueue;
 import java.util.concurrent.BlockingQueue;
 import java.util.concurrent.TimeUnit;
 
 /**
- * Naturalny głos neuronowy (Piper przez sherpa-onnx), w pełni offline.
+ * Naturalny głos neuronowy (Supertonic lub Piper przez sherpa-onnx), w pełni offline.
  *
  * Dwa wątki na sesję: generator syntezuje fragmenty z wyprzedzeniem (strumieniowo,
  * zdanie po zdaniu), odtwarzacz zapisuje próbki do AudioTrack. Dzięki temu
@@ -45,13 +50,18 @@ final class NeuralTtsEngine implements SpeechEngine {
     private OfflineTts tts;          // wołane tylko z wątku generatora
     private String loadedId = null;
     private String modelId;
+    private String lang = "pl";
+
+    /** Kroki generowania Supertonic: więcej = ładniej, mniej = szybciej. */
+    private static final int STEPS_MAX = 8, STEPS_MIN = 4;
+    private int steps = STEPS_MAX;       // wątek generatora
 
     private Session session;
     private volatile boolean paused;
 
     NeuralTtsEngine(Context ctx) { this.ctx = ctx.getApplicationContext(); }
 
-    void setModel(String id) { this.modelId = id; }
+    void setModel(String id, String lang) { this.modelId = id; this.lang = lang; }
     String getModel()        { return modelId; }
 
     // ── SpeechEngine ─────────────────────────────────────────────────────
@@ -60,7 +70,7 @@ final class NeuralTtsEngine implements SpeechEngine {
     public void start(List<String> chunks, int startIndex, float rate, Listener listener) {
         stop();
         paused = false;
-        Session s = new Session(chunks, startIndex, rate, listener, modelId);
+        Session s = new Session(chunks, startIndex, rate, listener, modelId, lang);
         session = s;
         s.begin();
     }
@@ -105,22 +115,14 @@ final class NeuralTtsEngine implements SpeechEngine {
 
     private OfflineTts ensureModel(String id) {
         if (id == null) throw new IllegalStateException("Nie wybrano głosu");
-        if (tts != null && id.equals(loadedId)) return tts;
+        // Głosy Supertonic są w jednej paczce — zmiana głosu nie wymaga wczytywania od nowa.
+        String pack = VoiceCatalog.packOf(id);
+        if (tts != null && pack.equals(loadedId)) return tts;
         if (tts != null) { try { tts.release(); } catch (Throwable ignored) {} tts = null; loadedId = null; }
 
-        File model = VoiceCatalog.modelFile(ctx, id);
-        File tokens = new File(VoiceCatalog.dir(ctx, id), "tokens.txt");
-        File espeak = VoiceCatalog.espeakDataFor(ctx, id);
-        if (model == null || !tokens.exists()) throw new IllegalStateException("Głos nie jest pobrany");
-        if (espeak == null) throw new IllegalStateException("Brak plików wymowy — pobierz dowolny głos z listy");
-
-        OfflineTtsVitsModelConfig vits = new OfflineTtsVitsModelConfig();
-        vits.setModel(model.getAbsolutePath());
-        vits.setTokens(tokens.getAbsolutePath());
-        vits.setDataDir(espeak.getAbsolutePath());
-
         OfflineTtsModelConfig mc = new OfflineTtsModelConfig();
-        mc.setVits(vits);
+        if (VoiceCatalog.isSupertonic(id)) mc.setSupertonic(supertonicConfig(id));
+        else mc.setVits(piperConfig(id));
         int cores = Runtime.getRuntime().availableProcessors();
         mc.setNumThreads(Math.max(1, Math.min(4, cores / 2)));
         mc.setDebug(false);
@@ -131,8 +133,75 @@ final class NeuralTtsEngine implements SpeechEngine {
         cfg.setMaxNumSentences(1);
 
         tts = new OfflineTts(null, cfg);
-        loadedId = id;
+        loadedId = pack;
+        steps = STEPS_MAX;
         return tts;
+    }
+
+    private OfflineTtsSupertonicModelConfig supertonicConfig(String id) {
+        if (!VoiceCatalog.isInstalled(ctx, id)) throw new IllegalStateException("Głos nie jest pobrany");
+        String d = VoiceCatalog.dir(ctx, id).getAbsolutePath() + File.separator;
+        OfflineTtsSupertonicModelConfig c = new OfflineTtsSupertonicModelConfig();
+        c.setDurationPredictor(d + "duration_predictor.int8.onnx");
+        c.setTextEncoder(d + "text_encoder.int8.onnx");
+        c.setVectorEstimator(d + "vector_estimator.int8.onnx");
+        c.setVocoder(d + "vocoder.int8.onnx");
+        c.setTtsJson(d + "tts.json");
+        c.setUnicodeIndexer(d + "unicode_indexer.bin");
+        c.setVoiceStyle(d + "voice.bin");
+        return c;
+    }
+
+    private OfflineTtsVitsModelConfig piperConfig(String id) {
+        File model = VoiceCatalog.modelFile(ctx, id);
+        File tokens = new File(VoiceCatalog.dir(ctx, id), "tokens.txt");
+        File espeak = VoiceCatalog.espeakDataFor(ctx, id);
+        if (model == null || !tokens.exists()) throw new IllegalStateException("Głos nie jest pobrany");
+        if (espeak == null) throw new IllegalStateException("Brak plików wymowy — pobierz dowolny głos z listy");
+
+        OfflineTtsVitsModelConfig vits = new OfflineTtsVitsModelConfig();
+        vits.setModel(model.getAbsolutePath());
+        vits.setTokens(tokens.getAbsolutePath());
+        vits.setDataDir(espeak.getAbsolutePath());
+        return vits;
+    }
+
+    private void synthesize(OfflineTts engine, String text, String id, String lang, float rate, SamplesCallback cb) {
+        if (!VoiceCatalog.isSupertonic(id)) {
+            engine.generateWithCallback(text, 0, rate, cb);
+            return;
+        }
+        String spoken = SpokenText.forSpeech(text, lang);
+        if (!spoken.matches("(?s).*[\\p{L}\\d].*")) return;   // same znaki — nie ma czego czytać
+        // Zdanie po zdaniu: szybszy start, a stop i przewijanie nie czekają na cały fragment.
+        for (String part : sentences(spoken)) {
+            if (cb.session.cancelled) return;
+            GenerationConfig g = new GenerationConfig();
+            g.setSid(VoiceCatalog.speakerOf(id));
+            g.setSpeed(rate);
+            g.setNumSteps(steps);
+            g.setExtra(Collections.singletonMap("lang", "en".equals(lang) ? "en" : "pl"));
+            cb.waitedNs = 0;
+            long t0 = System.nanoTime();
+            GeneratedAudio audio = engine.generateWithConfigAndCallback(part, g, cb);
+            double took = (System.nanoTime() - t0 - cb.waitedNs) / 1e9;
+            double length = audio.getSamples().length / (double) engine.sampleRate();
+            // Wolniejszy telefon: mniej kroków, żeby synteza nadążała za czytaniem bez przerw.
+            if (length > 1 && took > 0.7 * length && steps > STEPS_MIN) steps = Math.max(STEPS_MIN, steps - 2);
+        }
+    }
+
+    /** Dzieli na zdania; bardzo krótkie dokleja do następnego, bo osobno brzmią nienaturalnie. */
+    static List<String> sentences(String text) {
+        List<String> out = new ArrayList<>();
+        StringBuilder cur = new StringBuilder();
+        for (String s : text.split("(?<=[.!?…])\\s+")) {
+            if (cur.length() > 0) cur.append(' ');
+            cur.append(s);
+            if (cur.length() >= 40) { out.add(cur.toString()); cur.setLength(0); }
+        }
+        if (cur.length() > 0) out.add(cur.toString());
+        return out;
     }
 
     // ── Callback z próbkami ──────────────────────────────────────────────
@@ -146,6 +215,7 @@ final class NeuralTtsEngine implements SpeechEngine {
     private static final class SamplesCallback implements Function1<float[], Integer> {
         private final Session session;
         private final int chunk;
+        long waitedNs = 0;   // czekanie na miejsce w kolejce (nie liczy się do szybkości syntezy)
 
         SamplesCallback(Session session, int chunk) { this.session = session; this.chunk = chunk; }
 
@@ -154,7 +224,9 @@ final class NeuralTtsEngine implements SpeechEngine {
             try {
                 if (session.cancelled || samples == null) return 0;
                 Segment seg = new Segment(chunk, samples.clone(), false);
+                long t0 = System.nanoTime();
                 while (!session.cancelled && !session.queue.offer(seg, 200, TimeUnit.MILLISECONDS)) { /* czekaj */ }
+                waitedNs += System.nanoTime() - t0;
                 return session.cancelled ? 0 : 1;
             } catch (Throwable e) {
                 return 0;
@@ -170,14 +242,15 @@ final class NeuralTtsEngine implements SpeechEngine {
         final float rate;
         final Listener listener;
         final String id;
+        final String lang;
         final BlockingQueue<Segment> queue = new ArrayBlockingQueue<>(48);
         volatile boolean cancelled = false;
         volatile AudioTrack track;
         Thread generator, player;
 
-        Session(List<String> chunks, int startIndex, float rate, Listener listener, String id) {
+        Session(List<String> chunks, int startIndex, float rate, Listener listener, String id, String lang) {
             this.chunks = chunks; this.startIndex = startIndex; this.rate = rate;
-            this.listener = listener; this.id = id;
+            this.listener = listener; this.id = id; this.lang = lang;
         }
 
         void post(Runnable r) {
@@ -217,7 +290,7 @@ final class NeuralTtsEngine implements SpeechEngine {
             synchronized (lock) {
                 OfflineTts engine;
                 try {
-                    if (!id.equals(loadedId)) post(() -> listener.onStatus("Ładuję głos…"));
+                    if (id == null || !VoiceCatalog.packOf(id).equals(loadedId)) post(() -> listener.onStatus("Ładuję głos…"));
                     engine = ensureModel(id);
                 } catch (Throwable e) {
                     String msg = e.getMessage() != null ? e.getMessage() : e.toString();
@@ -234,7 +307,7 @@ final class NeuralTtsEngine implements SpeechEngine {
                     final int idx = i;
                     String text = chunks.get(i);
                     try {
-                        engine.generateWithCallback(text, 0, rate, new SamplesCallback(this, idx));
+                        synthesize(engine, text, id, lang, rate, new SamplesCallback(this, idx));
                     } catch (Throwable e) {
                         String msg = e.getMessage() != null ? e.getMessage() : e.toString();
                         post(() -> listener.onError("Błąd syntezy: " + msg));

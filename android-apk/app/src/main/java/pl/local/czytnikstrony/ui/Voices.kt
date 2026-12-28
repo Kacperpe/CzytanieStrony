@@ -21,6 +21,7 @@ import androidx.compose.foundation.layout.width
 import androidx.compose.foundation.lazy.LazyColumn
 import androidx.compose.foundation.lazy.items
 import androidx.compose.foundation.shape.RoundedCornerShape
+import androidx.compose.foundation.text.KeyboardOptions
 import androidx.compose.material.icons.Icons
 import androidx.compose.material.icons.rounded.Add
 import androidx.compose.material.icons.rounded.Close
@@ -40,6 +41,7 @@ import androidx.compose.material3.Icon
 import androidx.compose.material3.IconButton
 import androidx.compose.material3.MaterialTheme
 import androidx.compose.material3.OutlinedButton
+import androidx.compose.material3.OutlinedTextField
 import androidx.compose.material3.RadioButton
 import androidx.compose.material3.SegmentedButton
 import androidx.compose.material3.SegmentedButtonDefaults
@@ -56,6 +58,8 @@ import androidx.compose.ui.Modifier
 import androidx.compose.ui.draw.clip
 import androidx.compose.ui.graphics.Color
 import androidx.compose.ui.text.font.FontWeight
+import androidx.compose.ui.text.input.KeyboardType
+import androidx.compose.ui.text.input.PasswordVisualTransformation
 import androidx.compose.ui.text.style.TextOverflow
 import androidx.compose.ui.unit.dp
 
@@ -91,7 +95,7 @@ fun VoicesScreen(state: AppState) {
                 }
             }
             Spacer(Modifier.height(20.dp))
-            Text("Tłumaczenie stron (offline)", style = MaterialTheme.typography.labelLarge, color = MaterialTheme.colorScheme.onSurfaceVariant)
+            Text("Tłumaczenie stron", style = MaterialTheme.typography.labelLarge, color = MaterialTheme.colorScheme.onSurfaceVariant)
             Spacer(Modifier.height(8.dp))
             val tModes = listOf("off" to "Wyłączone", "pl" to "Na polski", "en" to "Na angielski")
             SingleChoiceSegmentedButtonRow(Modifier.fillMaxWidth()) {
@@ -104,8 +108,10 @@ fun VoicesScreen(state: AppState) {
                 }
             }
             Spacer(Modifier.height(6.dp))
-            Text("Czytanie startuje po pierwszym akapicie, reszta tłumaczy się w tle. Przy pierwszym użyciu pobierany jest model (~30 MB).",
+            Text("Czytanie startuje po pierwszym fragmencie, reszta tłumaczy się w tle. Bez klucza API działa offline (model ~30 MB).",
                 style = MaterialTheme.typography.bodySmall, color = MaterialTheme.colorScheme.onSurfaceVariant)
+            Spacer(Modifier.height(12.dp))
+            ApiKeyCard(state)
             Spacer(Modifier.height(20.dp))
             Text("Głos dla języka", style = MaterialTheme.typography.labelLarge, color = MaterialTheme.colorScheme.onSurfaceVariant)
             Spacer(Modifier.height(8.dp))
@@ -126,8 +132,27 @@ fun VoicesScreen(state: AppState) {
 
         item {
             Spacer(Modifier.height(10.dp))
-            SectionTitle("Naturalne · offline")
-            Text("Neuronowe głosy Piper działające na telefonie. Pobierasz raz, potem bez internetu.",
+            SectionTitle("Supertonic 3 · najbardziej naturalne")
+            Text("5 głosów kobiecych i 5 męskich, każdy czyta po polsku i angielsku. Pobierasz raz, potem bez internetu.",
+                style = MaterialTheme.typography.bodySmall, color = MaterialTheme.colorScheme.onSurfaceVariant)
+            Spacer(Modifier.height(4.dp))
+        }
+        item(key = VoiceCatalog.SUPERTONIC) { NeuralVoiceItem(state, VoiceCatalog.SUPERTONIC_PACK, lang, selected) }
+        if (VoiceCatalog.isInstalled(ctx, VoiceCatalog.SUPERTONIC)) {
+            items(VoiceCatalog.SUPERTONIC_VOICES, key = { it.id }) { m ->
+                val spec = Reader.VOICE_NEURAL_PREFIX + m.id
+                VoiceCard(
+                    title = m.name, subtitle = m.desc, initial = m.name.take(1), selected = spec == selected,
+                    onSelect = { r.setVoice(lang, spec) },
+                    trailing = { PreviewButton(state, spec, lang) }
+                )
+            }
+        }
+
+        item {
+            Spacer(Modifier.height(12.dp))
+            SectionTitle("Piper · szybkie, offline")
+            Text("Lżejsze głosy, dobre na starszy telefon. Pobierasz raz, potem bez internetu.",
                 style = MaterialTheme.typography.bodySmall, color = MaterialTheme.colorScheme.onSurfaceVariant)
             Spacer(Modifier.height(4.dp))
         }
@@ -186,6 +211,7 @@ private fun NeuralVoiceItem(state: AppState, m: VoiceCatalog.Model, lang: String
     val spec = Reader.VOICE_NEURAL_PREFIX + m.id
     val installed = VoiceCatalog.isInstalled(ctx, m.id)
     val progress = VoiceCatalog.progressOf(m.id)
+    val pack = m.supertonic()
     var menu by remember { mutableStateOf(false) }
     var confirm by remember { mutableStateOf(false) }
 
@@ -193,6 +219,7 @@ private fun NeuralVoiceItem(state: AppState, m: VoiceCatalog.Model, lang: String
         append(m.desc)
         if (m.high()) append(" · HQ")
         when {
+            progress != null && progress[1] > 0 && progress[0] >= progress[1] -> append(" · rozpakowuję…")
             progress != null -> append(" · %.0f / %.0f MB".format(progress[0] / 1048576.0, progress[1] / 1048576.0))
             installed -> append(" · pobrany")
             m.approxMb > 0 -> append(" · ~${m.approxMb} MB")
@@ -203,7 +230,7 @@ private fun NeuralVoiceItem(state: AppState, m: VoiceCatalog.Model, lang: String
         subtitle = sub,
         initial = m.name.take(1),
         selected = spec == selected,
-        enabled = installed,
+        enabled = installed && !pack,
         onSelect = { if (installed) state.reader.setVoice(lang, spec) },
         trailing = {
             when {
@@ -217,11 +244,11 @@ private fun NeuralVoiceItem(state: AppState, m: VoiceCatalog.Model, lang: String
                     }
                 }
                 installed -> {
-                    PreviewButton(state, spec, lang)
+                    if (!pack) PreviewButton(state, spec, lang)
                     Box {
                         IconButton(onClick = { menu = true }) { Icon(Icons.Rounded.MoreVert, "Więcej") }
                         DropdownMenu(expanded = menu, onDismissRequest = { menu = false }) {
-                            DropdownMenuItem(text = { Text("Usuń głos") }, leadingIcon = { Icon(Icons.Rounded.Delete, null) },
+                            DropdownMenuItem(text = { Text(if (pack) "Usuń wszystkie 10" else "Usuń głos") }, leadingIcon = { Icon(Icons.Rounded.Delete, null) },
                                 onClick = { menu = false; confirm = true })
                         }
                     }
@@ -237,14 +264,17 @@ private fun NeuralVoiceItem(state: AppState, m: VoiceCatalog.Model, lang: String
     if (confirm) {
         AlertDialog(
             onDismissRequest = { confirm = false },
-            title = { Text("Usunąć głos ${m.name}?") },
+            title = { Text(if (pack) "Usunąć głosy ${m.name}?" else "Usunąć głos ${m.name}?") },
             text = { Text("Zwolni miejsce na telefonie. Możesz go pobrać ponownie.") },
             confirmButton = {
                 TextButton(onClick = {
                     confirm = false
-                    if (state.reader.getVoice(lang) == spec) {
-                        state.reader.stop()
-                        state.reader.setVoice(lang, Reader.VOICE_SYSTEM_AUTO)
+                    for (l in listOf("pl", "en")) {
+                        val v = state.reader.getVoice(l)
+                        if (v == spec || (pack && v.startsWith("$spec#"))) {
+                            state.reader.stop()
+                            state.reader.setVoice(l, Reader.VOICE_SYSTEM_AUTO)
+                        }
                     }
                     VoiceCatalog.delete(ctx, m.id)
                     state.voiceTick++
@@ -252,6 +282,54 @@ private fun NeuralVoiceItem(state: AppState, m: VoiceCatalog.Model, lang: String
             },
             dismissButton = { TextButton(onClick = { confirm = false }) { Text("Anuluj") } }
         )
+    }
+}
+
+/** Opcjonalny klucz Gemini: lepsze tłumaczenie online, z powrotem do offline. */
+@Composable
+private fun ApiKeyCard(state: AppState) {
+    val cs = MaterialTheme.colorScheme
+    var key by remember { mutableStateOf("") }
+    var editing by remember { mutableStateOf(false) }
+    Column(Modifier.fillMaxWidth().clip(RoundedCornerShape(18.dp)).background(cs.surfaceContainer).padding(16.dp)) {
+        Text("Klucz API Gemini (opcjonalnie)", style = MaterialTheme.typography.titleSmall, fontWeight = FontWeight.SemiBold)
+        Spacer(Modifier.height(4.dp))
+        Text(
+            if (state.hasApiKey) "Klucz zapisany. Strony tłumaczy Gemini, a bez sieci lub po limicie tłumaczenie offline."
+            else "Z darmowym kluczem Google tłumaczenie jest naturalniejsze. Treść strony trafia wtedy do Google.",
+            style = MaterialTheme.typography.bodySmall, color = cs.onSurfaceVariant
+        )
+        val note = state.reader.translateNote
+        if (note.isNotEmpty()) {
+            Spacer(Modifier.height(4.dp))
+            Text("Ostatnie tłumaczenie: $note", style = MaterialTheme.typography.bodySmall, color = cs.primary)
+        }
+        if (!state.hasApiKey || editing) {
+            Spacer(Modifier.height(10.dp))
+            OutlinedTextField(
+                value = key,
+                onValueChange = { key = it },
+                label = { Text("Wklej klucz API") },
+                singleLine = true,
+                visualTransformation = PasswordVisualTransformation(),
+                keyboardOptions = KeyboardOptions(keyboardType = KeyboardType.Password),
+                modifier = Modifier.fillMaxWidth()
+            )
+            Spacer(Modifier.height(8.dp))
+            Row(horizontalArrangement = Arrangement.spacedBy(8.dp), verticalAlignment = Alignment.CenterVertically) {
+                FilledTonalButton(
+                    onClick = { state.saveApiKey(key) { key = ""; editing = false } },
+                    enabled = key.isNotBlank() && !state.checkingKey
+                ) { Text(if (state.checkingKey) "Sprawdzam…" else "Zapisz") }
+                if (editing) TextButton(onClick = { editing = false; key = "" }) { Text("Anuluj") }
+                else TextButton(onClick = { state.openApiKeyPage() }) { Text("Pobierz darmowy klucz") }
+            }
+        } else {
+            Row {
+                TextButton(onClick = { editing = true }) { Text("Zmień") }
+                TextButton(onClick = { state.removeApiKey() }) { Text("Usuń") }
+            }
+        }
     }
 }
 

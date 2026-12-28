@@ -67,8 +67,8 @@ public final class Reader {
     private String articleId = null;
     private int version = 0;
 
-    // ── Tłumaczenie (ML Kit, offline) ────────────────────────────────────
-    private final PageTranslator translator = new PageTranslator();
+    // ── Tłumaczenie (Gemini z kluczem albo ML Kit offline) ────────────────────────────────────
+    private final PageTranslator translator;
     private boolean translating = false;       // w tle tłumaczą się kolejne akapity
     private boolean waitingForTranslation = false; // przeczytano wszystko, co gotowe — czekamy
     private boolean autoStartTranslated = false;   // zacznij czytać po pierwszym akapicie
@@ -101,6 +101,7 @@ public final class Reader {
         audio = (AudioManager) app.getSystemService(Context.AUDIO_SERVICE);
         systemEngine = new SystemTtsEngine(app);
         neuralEngine = new NeuralTtsEngine(app);
+        translator = new PageTranslator(app);
         systemEngine.whenReady(() -> {
             if (status.isEmpty() || status.startsWith("Startuj")) setStatus(systemEngine.isReady() ? "Gotowy" : "Systemowy TTS niedostępny");
         });
@@ -214,6 +215,9 @@ public final class Reader {
     String getLangMode()    { return langMode; }
     String getActiveLang()  { return activeLang; }
     boolean isTranslating() { return translating; }
+
+    /** Czym poszło ostatnie tłumaczenie (i dlaczego nie Gemini) albo "". */
+    String getTranslateNote() { return translator.lastNote(); }
 
     /** "off", "pl" albo "en" — na jaki język tłumaczyć wczytywane teksty. */
     String getTranslateMode() { return prefs.getString("translate", "off"); }
@@ -562,7 +566,7 @@ public final class Reader {
     private SpeechEngine engineFor(String spec, String lang) {
         Locale loc = "en".equals(lang) ? Locale.US : new Locale("pl", "PL");
         if (spec.startsWith(VOICE_NEURAL_PREFIX)) {
-            neuralEngine.setModel(spec.substring(VOICE_NEURAL_PREFIX.length()));
+            neuralEngine.setModel(spec.substring(VOICE_NEURAL_PREFIX.length()), lang);
             return neuralEngine;
         }
         Voice v = spec.startsWith(VOICE_SYSTEM_PREFIX)

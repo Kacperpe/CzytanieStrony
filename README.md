@@ -2,7 +2,7 @@
 
 Aplikacja do czytania stron internetowych na głos. Składa się z dwóch części:
 
-- **Android APK** — czytnik z naturalnymi głosami neuronowymi (Piper, offline), czytaniem w tle i sterowaniem z powiadomienia / słuchawek
+- **Android APK** — czytnik z naturalnymi głosami neuronowymi (Supertonic i Piper, offline), czytaniem w tle i sterowaniem z powiadomienia / słuchawek
 - **Rozszerzenie Chrome** — czytnik stron bezpośrednio w przeglądarce z tłumaczeniem na polski
 
 ---
@@ -32,11 +32,23 @@ adb install app-debug.apk
 
 ## Naturalne głosy (offline)
 
-W aplikacji: **Język i głos → Zmień** → pobierz np. *Gosia*, *Darkman* albo *MC Speech* (~65 MB).
-Głosy to modele Piper uruchamiane przez [sherpa-onnx](https://github.com/k2-fsa/sherpa-onnx) — działają na telefonie bez internetu.
+W aplikacji, w zakładce **Głosy**:
+
+- **Supertonic 3** (~123 MB) — 5 głosów kobiecych i 5 męskich, każdy czyta po polsku i angielsku. Najbardziej naturalne.
+  Model ma licencję [OpenRAIL-M](https://huggingface.co/Supertone/supertonic-3). Liczby i skróty zamienia na słowa `SpokenText.java`.
+- **Piper** (~65 MB za głos) — lżejsze, np. *Gosia*, *Darkman* albo *MC Speech*.
+
+Oba uruchamia przez [sherpa-onnx](https://github.com/k2-fsa/sherpa-onnx) — działa na telefonie bez internetu.
 
 **Własny głos:** wytrenuj/dotrenuj model Piper na komputerze i zaimportuj pliki `.onnx` + `.onnx.json`
-(„Importuj własny głos” w oknie wyboru głosu). Wymaga wcześniej pobranego dowolnego głosu z listy (pliki wymowy espeak-ng).
+(„Importuj własny głos” w oknie wyboru głosu). Wymaga wcześniej pobranego dowolnego głosu Piper z listy (pliki wymowy espeak-ng).
+
+## Tłumaczenie stron
+
+Domyślnie offline (Google ML Kit). W zakładce **Głosy** można wkleić własny klucz [Gemini API](https://aistudio.google.com/apikey) —
+strony tłumaczy wtedy Gemini, a bez sieci lub po wyczerpaniu limitu apka wraca do ML Kit.
+Klucz jest zaszyfrowany i zostaje na telefonie. Z kluczem treść tłumaczonej strony trafia do Google.
+Darmowy próg jest do własnego użytku: regulamin Google wymaga płatnej wersji w apkach udostępnianych użytkownikom w UE.
 
 ## Nowa wersja APK
 

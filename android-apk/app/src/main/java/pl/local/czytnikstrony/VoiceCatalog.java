@@ -32,7 +32,7 @@ import java.util.List;
 import java.util.Map;
 
 /**
- * Katalog naturalnych (neuronowych) głosów Piper w formacie sherpa-onnx
+ * Katalog naturalnych (neuronowych) głosów Supertonic i Piper w formacie sherpa-onnx
  * oraz ich pobieranie/rozpakowywanie do pamięci aplikacji.
  */
 public final class VoiceCatalog {
@@ -53,6 +53,48 @@ public final class VoiceCatalog {
 
         String url() { return BASE_URL + id + ".tar.bz2"; }
         boolean high() { return id.endsWith("-high"); }
+        boolean supertonic() { return isSupertonic(id); }
+    }
+
+    // ── Supertonic 3: jedna paczka = 10 głosów, każdy czyta po polsku i angielsku ──
+    // Id głosu to „<paczka>#<numer>”; pliki, pobieranie i usuwanie dotyczą całej paczki.
+
+    static final String SUPERTONIC = "sherpa-onnx-supertonic-3-tts-int8-2026-05-11";
+    static final Model SUPERTONIC_PACK = new Model(SUPERTONIC, "*", "Supertonic 3", "10 głosów · polski i angielski", 123);
+
+    static final List<Model> SUPERTONIC_VOICES = Arrays.asList(
+        new Model(SUPERTONIC + "#0", "*", "Kobieta 1",   "średni głos",   0),
+        new Model(SUPERTONIC + "#1", "*", "Kobieta 2",   "wyższy głos",   0),
+        new Model(SUPERTONIC + "#2", "*", "Kobieta 3",   "niższy głos",   0),
+        new Model(SUPERTONIC + "#3", "*", "Kobieta 4",   "średni głos",   0),
+        new Model(SUPERTONIC + "#4", "*", "Kobieta 5",   "najniższy głos", 0),
+        new Model(SUPERTONIC + "#5", "*", "Mężczyzna 1", "wyższy głos",   0),
+        new Model(SUPERTONIC + "#6", "*", "Mężczyzna 2", "najniższy głos", 0),
+        new Model(SUPERTONIC + "#7", "*", "Mężczyzna 3", "niski głos",    0),
+        new Model(SUPERTONIC + "#8", "*", "Mężczyzna 4", "średni głos",   0),
+        new Model(SUPERTONIC + "#9", "*", "Mężczyzna 5", "niski głos",    0)
+    );
+
+    private static final String[] SUPERTONIC_FILES = {"duration_predictor.int8.onnx", "text_encoder.int8.onnx",
+        "vector_estimator.int8.onnx", "vocoder.int8.onnx", "tts.json", "unicode_indexer.bin", "voice.bin"};
+
+    static boolean isSupertonic(String id) { return id != null && id.startsWith(SUPERTONIC); }
+
+    static String packOf(String id) {
+        int i = id.indexOf('#');
+        return i < 0 ? id : id.substring(0, i);
+    }
+
+    /** Numer mówcy w paczce (0 dla głosów Piper). */
+    static int speakerOf(String id) {
+        int i = id.indexOf('#');
+        return i < 0 ? 0 : Integer.parseInt(id.substring(i + 1));
+    }
+
+    private static boolean complete(Context ctx, String id) {
+        if (!isSupertonic(id)) return modelFile(ctx, id) != null && new File(dir(ctx, id), "tokens.txt").exists();
+        for (String f : SUPERTONIC_FILES) if (!new File(dir(ctx, id), f).exists()) return false;
+        return true;
     }
 
     static final List<Model> MODELS = Arrays.asList(
@@ -79,6 +121,8 @@ public final class VoiceCatalog {
     static boolean isCustom(String id) { return id != null && id.startsWith(CUSTOM_PREFIX); }
 
     static Model find(Context ctx, String id) {
+        if (SUPERTONIC.equals(id)) return SUPERTONIC_PACK;
+        for (Model m : SUPERTONIC_VOICES) if (m.id.equals(id)) return m;
         for (Model m : MODELS) if (m.id.equals(id)) return m;
         for (Model m : customModels(ctx)) if (m.id.equals(id)) return m;
         return null;
@@ -121,6 +165,12 @@ public final class VoiceCatalog {
             if (isInstalled(ctx, m.id) && d.isDirectory()) return d;
         }
         return null;
+    }
+
+    static boolean hasAnyNatural(Context ctx) {
+        if (isInstalled(ctx, SUPERTONIC)) return true;
+        for (Model m : MODELS) if (isInstalled(ctx, m.id)) return true;
+        return false;
     }
 
     static boolean hasAnyEspeakData(Context ctx) { return espeakDataFor(ctx, "-") != null; }
@@ -261,7 +311,7 @@ public final class VoiceCatalog {
         return d;
     }
 
-    static File dir(Context ctx, String id) { return new File(root(ctx), id); }
+    static File dir(Context ctx, String id) { return new File(root(ctx), packOf(id)); }
 
     static boolean isInstalled(Context ctx, String id) {
         return new File(dir(ctx, id), ".ok").exists();
@@ -356,7 +406,7 @@ public final class VoiceCatalog {
                 extract(archive, tmp, cancelled);
                 if (cancelled[0]) throw new IOException("Anulowano");
                 if (!tmp.renameTo(target)) throw new IOException("Nie udało się zapisać głosu");
-                if (modelFile(app, m.id) == null || !new File(target, "tokens.txt").exists())
+                if (!complete(app, m.id))
                     throw new IOException("Niepełne pliki głosu");
                 //noinspection ResultOfMethodCallIgnored
                 new File(target, ".ok").createNewFile();

@@ -64,6 +64,12 @@ class AppState(val activity: MainActivity) : Reader.StateListener, Library.Liste
         val m = VoiceCatalog.find(activity, id)
         if (error != null) {
             if (error != "Anulowano") message = "Nie udało się pobrać głosu: $error"
+        } else if (m != null && m.supertonic()) {
+            message = "Pobrano 10 głosów ${m.name}"
+            // Ktoś, kto pobrał paczkę, chce jej używać — ustaw w obu językach; zmieni jednym dotknięciem.
+            for (l in listOf("pl", "en")) {
+                reader.setVoice(l, Reader.VOICE_NEURAL_PREFIX + VoiceCatalog.SUPERTONIC_VOICES[0].id)
+            }
         } else if (m != null) {
             message = "Pobrano głos ${m.name}"
             if (!reader.getVoice(m.lang).startsWith(Reader.VOICE_NEURAL_PREFIX)) {
@@ -125,10 +131,49 @@ class AppState(val activity: MainActivity) : Reader.StateListener, Library.Liste
 
     fun startImport() {
         if (!VoiceCatalog.hasAnyEspeakData(activity)) {
-            message = "Najpierw pobierz dowolny głos z listy (zawiera pliki wymowy)"
+            message = "Najpierw pobierz dowolny głos Piper z listy (zawiera pliki wymowy)"
             return
         }
         activity.importLauncher.launch(arrayOf("*/*"))
+    }
+
+    // ── Klucz API Gemini ─────────────────────────────────────────────────
+
+    var hasApiKey by mutableStateOf(ApiKeyStore.has(activity))
+    var checkingKey by mutableStateOf(false)
+
+    /** Sprawdza klucz w Google i dopiero wtedy zapisuje; bez sieci zapisuje bez sprawdzenia. */
+    fun saveApiKey(raw: String, onSaved: () -> Unit) {
+        val key = raw.filterNot { it.isWhitespace() }
+        if (key.isEmpty() || key.any { it.code !in 33..126 }) { message = "Wklej poprawny klucz API"; return }
+        checkingKey = true
+        Thread({
+            var rejected: String? = null
+            var checked = true
+            try { GeminiClient.check(key) }
+            catch (e: GeminiClient.ApiException) {
+                if (e.code in listOf(400, 401, 403)) rejected = e.message else checked = false
+            } catch (e: Exception) { checked = false }
+            activity.runOnUiThread {
+                checkingKey = false
+                if (rejected != null) { message = "Nie zapisano: $rejected"; return@runOnUiThread }
+                if (!ApiKeyStore.set(activity, key)) { message = "Telefon nie pozwolił zapisać klucza"; return@runOnUiThread }
+                hasApiKey = true
+                message = if (checked) "Klucz działa i jest zapisany" else "Zapisano klucz, ale nie udało się go sprawdzić"
+                onSaved()
+            }
+        }, "gemini-key-check").start()
+    }
+
+    fun removeApiKey() {
+        ApiKeyStore.clear(activity)
+        hasApiKey = false
+        message = "Usunięto klucz — tłumaczenie działa offline"
+    }
+
+    fun openApiKeyPage() {
+        try { activity.startActivity(Intent(Intent.ACTION_VIEW, Uri.parse("https://aistudio.google.com/apikey"))) }
+        catch (e: Exception) { message = "Otwórz w przeglądarce: aistudio.google.com/apikey" }
     }
 
     fun openSystemTtsSettings() {

@@ -1,5 +1,8 @@
 package pl.local.czytnikstrony;
 
+import android.content.Context;
+import android.os.Handler;
+import android.os.Looper;
 import android.text.TextUtils;
 
 import com.google.mlkit.nl.languageid.LanguageIdentification;
@@ -16,14 +19,15 @@ import java.util.Locale;
 import java.util.regex.Pattern;
 
 /**
- * Tłumaczenie tekstu offline (Google ML Kit) akapit po akapicie.
+ * Tłumaczenie tekstu akapit po akapicie: Gemini API, gdy użytkownik podał własny klucz,
+ * a bez klucza, bez sieci lub po wyczerpaniu limitu — offline przez Google ML Kit.
  *
  * Każdy gotowy akapit trafia od razu do callbacku, więc czytanie startuje po
  * pierwszym akapicie, a reszta tłumaczy się w tle. Każde zlecenie ma własny
  * numer i własnego klienta tłumacza — cancel() unieważnia stare zlecenie,
  * więc jego spóźnione callbacki są ignorowane.
  *
- * Wszystkie callbacki przychodzą na wątku głównym (zadania ML Kit).
+ * Wszystkie callbacki przychodzą na wątku głównym.
  */
 final class PageTranslator {
 
@@ -43,8 +47,19 @@ final class PageTranslator {
     /** Docelowa paczka dla tłumacza — ML Kit najlepiej radzi sobie z krótkimi, pełnymi zdaniami. */
     private static final int SEGMENT = 700;
 
-    private int job = 0;
+    /** Paczki dla Gemini: pierwsza mała (szybki start), dalsze większe (mniej zapytań, więcej kontekstu). */
+    private static final int GEMINI_FIRST = 1200;
+    private static final int GEMINI_BATCH = 6000;
+
+    private final Context ctx;
+    private final Handler main = new Handler(Looper.getMainLooper());
+    private volatile int job = 0;
     private Translator client;
+    private String note = "";
+
+    PageTranslator(Context ctx) { this.ctx = ctx; }
+
+    String lastNote() { return note; }
 
     /** Unieważnia bieżące zlecenie (jeśli jest). */
     void cancel() {
@@ -78,6 +93,53 @@ final class PageTranslator {
         if (src == null) src = "pl".equals(Reader.detectLang(TextUtils.join("\n", paragraphs)))
             ? TranslateLanguage.POLISH : TranslateLanguage.ENGLISH;
         if (src.equals(target)) { cb.onSkip(""); return; }
+
+        String key = ApiKeyStore.get(ctx);
+        if (key.isEmpty()) { note = "Offline (ML Kit)"; beginOffline(id, paragraphs, src, target, cb); }
+        else beginGemini(id, key, paragraphs, src, target, cb);
+    }
+
+    private void beginGemini(int id, String key, List<String> paragraphs, String src, String target, Callback cb) {
+        cb.onStatus("Tłumaczę (Gemini)…");
+        new Thread(() -> {
+            int from = 0;
+            while (from < paragraphs.size()) {
+                if (id != job) return;
+                int to = batchEnd(paragraphs, from, from == 0 ? GEMINI_FIRST : GEMINI_BATCH);
+                final int start = from;
+                final List<String> out;
+                try {
+                    out = GeminiClient.translate(key, paragraphs.subList(from, to), target);
+                } catch (Exception e) {
+                    // Resztę tłumaczymy offline — od pierwszego brakującego akapitu.
+                    String why = GeminiClient.describe(e);
+                    main.post(() -> {
+                        if (id != job) return;
+                        note = "Offline (ML Kit) — " + why;
+                        cb.onStatus("Tłumaczę offline: " + why);
+                        beginOffline(id, new ArrayList<>(paragraphs.subList(start, paragraphs.size())), src, target, cb);
+                    });
+                    return;
+                }
+                main.post(() -> {
+                    if (id != job) return;
+                    note = "Gemini";
+                    for (String p : out) { if (id != job) return; cb.onParagraph(p); }
+                });
+                from = to;
+            }
+            main.post(() -> { if (id == job) cb.onDone(); });
+        }, "gemini-translate").start();
+    }
+
+    /** Koniec paczki: co najmniej jeden akapit, potem dopóki mieści się w limicie znaków. */
+    static int batchEnd(List<String> paragraphs, int from, int limit) {
+        int to = from + 1, chars = paragraphs.get(from).length();
+        while (to < paragraphs.size() && chars + paragraphs.get(to).length() <= limit) chars += paragraphs.get(to++).length();
+        return to;
+    }
+
+    private void beginOffline(int id, List<String> paragraphs, String src, String target, Callback cb) {
 
         closeClient();
         client = Translation.getClient(new TranslatorOptions.Builder()
