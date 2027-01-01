@@ -42,14 +42,17 @@ public class QueueActivity extends Activity {
         extractor = new ArticleExtractor(web);
         extractor.extract(url, new ArticleExtractor.Callback() {
             @Override public void onProgress(int p) {}
-            @Override public void onResult(String title, String text, String err) {
+            @Override public void onResult(ArticleExtractor.Page page, String err) {
+                String title = page.title;
                 if (err != null) {
                     // zapisz sam link — treść pobierze się przy otwarciu
                     Library.get(QueueActivity.this).upsert(subject != null ? subject : "", url, null, true);
                     done("Zapisano link (treść pobierze się później)");
                     return;
                 }
-                Library.get(QueueActivity.this).upsert(title.isEmpty() && subject != null ? subject : title, url, text, true);
+                Library lib = Library.get(QueueActivity.this);
+                Library.Article a = lib.upsert(title.isEmpty() && subject != null ? subject : title, url, page.text, true);
+                lib.setHtml(a.id, page.html);
                 done("Dodano do kolejki: " + (title.isEmpty() ? Library.domainOf(url) : title));
             }
         });

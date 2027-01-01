@@ -37,6 +37,25 @@
             </intent-filter>
         </activity>
 
+        <!-- Udostępnij → „Tryb czytania” -->
+        <activity-alias
+            android:name=".ReaderModeShare"
+            android:exported="true"
+            android:icon="@drawable/ic_app_logo"
+            android:label="Tryb czytania"
+            android:targetActivity=".MainActivity">
+            <intent-filter>
+                <action android:name="android.intent.action.SEND" />
+                <category android:name="android.intent.category.DEFAULT" />
+                <data android:mimeType="text/plain" />
+            </intent-filter>
+        </activity-alias>
+
+        <activity
+            android:name=".SiteLoginActivity"
+            android:configChanges="keyboardHidden|orientation|screenSize|screenLayout"
+            android:exported="false" />
+
         <activity
             android:name=".FloatingReaderActivity"
             android:excludeFromRecents="true"

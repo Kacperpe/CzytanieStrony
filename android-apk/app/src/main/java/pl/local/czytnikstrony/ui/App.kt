@@ -77,6 +77,19 @@ fun CzytnikApp(state: AppState, webView: WebView) {
         state.message = null
     }
     BackHandler(enabled = state.playerOpen) { state.playerOpen = false }
+    BackHandler(enabled = state.readerModeId != null) { state.readerModeId = null }
+
+    state.subscribersUrl?.let { url ->
+        AlertDialog(
+            onDismissRequest = { state.subscribersUrl = null },
+            title = { Text("Artykuł dla subskrybentów") },
+            text = { Text("${Library.domainOf(url)} pokazuje tylko fragment. Jeśli masz subskrypcję, zaloguj się na swoje konto, a wczytam całość.") },
+            confirmButton = {
+                TextButton(onClick = { state.subscribersUrl = null; state.login(url) }) { Text("Zaloguj się") }
+            },
+            dismissButton = { TextButton(onClick = { state.subscribersUrl = null }) { Text("Zostaw fragment") } }
+        )
+    }
 
     // Raport ostatniego crasha (do przesłania autorowi)
     var crash by remember { mutableStateOf(CrashLog.read(state.activity)) }
@@ -152,6 +165,8 @@ fun CzytnikApp(state: AppState, webView: WebView) {
         ) {
             PlayerScreen(state)
         }
+
+        state.readerModeId?.let { ReaderModeScreen(state, it) }
     }
 }
 

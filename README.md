@@ -43,6 +43,15 @@ Oba uruchamia przez [sherpa-onnx](https://github.com/k2-fsa/sherpa-onnx) — dzi
 **Własny głos:** wytrenuj/dotrenuj model Piper na komputerze i zaimportuj pliki `.onnx` + `.onnx.json`
 („Importuj własny głos” w oknie wyboru głosu). Wymaga wcześniej pobranego dowolnego głosu Piper z listy (pliki wymowy espeak-ng).
 
+## Tryb czytania
+
+Sama treść artykułu ze zdjęciami, bez reklam, z wyborem rozmiaru tekstu i motywu (jasny, sepia, ciemny).
+Otwiera się z ekranu Start, z menu artykułu, z odtwarzacza albo przez Udostępnij → „Tryb czytania”.
+Treść wyciąga [Readability](https://github.com/mozilla/readability) (Mozilla, Apache 2.0), a `AdBlock.java` blokuje sieci reklamowe.
+
+Aplikacja pokazuje tylko to, co udostępnia strona. Artykuły z subskrypcji wczytają się w całości
+po zalogowaniu na własne konto (menu artykułu → „Zaloguj się na stronie”).
+
 ## Tłumaczenie stron
 
 Domyślnie offline (Google ML Kit). W zakładce **Głosy** można wkleić własny klucz [Gemini API](https://aistudio.google.com/apikey) —

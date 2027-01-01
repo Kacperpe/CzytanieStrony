@@ -42,6 +42,12 @@ class AppState(val activity: MainActivity) : Reader.StateListener, Library.Liste
 
     lateinit var extractor: ArticleExtractor
 
+    /** Artykuł otwarty w trybie czytania (null = zamknięty). */
+    var readerModeId by mutableStateOf<String?>(null)
+    /** Adres artykułu dla subskrybentów, z którego widać tylko fragment. */
+    var subscribersUrl by mutableStateOf<String?>(null)
+    private var afterLogin: (() -> Unit)? = null
+
     fun register() {
         reader.addListener(this)
         library.addListener(this)
@@ -99,15 +105,72 @@ class AppState(val activity: MainActivity) : Reader.StateListener, Library.Liste
     }
 
     fun openUrl(raw: String) {
+        loadPage(raw) { url, page ->
+            reader.play(page.text, page.title, url, 0)
+            library.findByUrl(url)?.let { library.setHtml(it.id, page.html) }
+        }
+    }
+
+    /** Link lub tekst → tryb czytania, bez włączania lektora. */
+    fun readInput(value: String) {
+        val v = value.trim()
+        if (v.isEmpty()) return
+        val url = ArticleExtractor.extractUrl(v)
+        if (url != null) readUrl(url)
+        else readerModeId = library.upsert("", "", Reader.cleanText(v), false).id
+        input = ""
+    }
+
+    fun readUrl(raw: String) {
+        loadPage(raw) { url, page ->
+            // Zapisanej treści nie nadpisujemy — może być przetłumaczona albo właśnie czytana
+            val old = library.findByUrl(url)?.takeIf { library.hasText(it.id) }
+            val a = old ?: library.upsert(page.title, url, page.text, false)
+            library.setHtml(a.id, page.html)
+            readerModeId = a.id
+        }
+    }
+
+    fun openReaderMode(a: Library.Article) {
+        if (a.url.isEmpty() || library.hasHtml(a.id)) readerModeId = a.id else readUrl(a.url)
+    }
+
+    /** Logowanie na własne konto; po „Gotowe” artykuł wczytuje się jeszcze raz. */
+    fun login(url: String) {
+        afterLogin = {
+            val reading = readerModeId != null
+            readerModeId = null
+            loadPage(url) { u, page ->
+                if (reading) {
+                    val a = library.upsert(page.title, u, page.text, false)
+                    library.setHtml(a.id, page.html)
+                    readerModeId = a.id
+                } else {
+                    reader.play(page.text, page.title, u, 0)
+                    library.findByUrl(u)?.let { library.setHtml(it.id, page.html) }
+                }
+            }
+        }
+        activity.loginLauncher.launch(Intent(activity, SiteLoginActivity::class.java).putExtra("url", url))
+    }
+
+    fun onLoginResult(ok: Boolean) {
+        val action = afterLogin
+        afterLogin = null
+        if (ok) action?.invoke()
+    }
+
+    private fun loadPage(raw: String, onPage: (String, ArticleExtractor.Page) -> Unit) {
         val url = ArticleExtractor.normalizeUrl(raw) ?: return
         extractingUrl = url
         extractProgress = 0
         extractor.extract(url, object : ArticleExtractor.Callback {
             override fun onProgress(percent: Int) { extractProgress = percent }
-            override fun onResult(title: String, text: String, errorOrNull: String?) {
+            override fun onResult(page: ArticleExtractor.Page, errorOrNull: String?) {
                 extractingUrl = null
+                if (page.subscribersOnly && page.text.length < 2500) subscribersUrl = url
                 if (errorOrNull != null) { message = errorOrNull; return }
-                reader.play(text, title, url, 0)
+                onPage(url, page)
             }
         })
     }
@@ -212,6 +275,10 @@ class MainActivity : ComponentActivity() {
         }
     }
 
+    val loginLauncher = registerForActivityResult(ActivityResultContracts.StartActivityForResult()) { r ->
+        state.onLoginResult(r.resultCode == RESULT_OK)
+    }
+
     override fun onCreate(savedInstanceState: Bundle?) {
         enableEdgeToEdge()
         super.onCreate(savedInstanceState)
@@ -254,7 +321,9 @@ class MainActivity : ComponentActivity() {
         intent.action = null
         val value = shared.toString().trim()
         val url = ArticleExtractor.extractUrl(value)
-        if (url != null) state.openUrl(url)
+        // Udostępnij → „Tryb czytania” (alias w manifeście)
+        if (intent.component?.className?.endsWith(".ReaderModeShare") == true) state.readInput(value)
+        else if (url != null) state.openUrl(url)
         else state.reader.play(value, intent.getStringExtra(Intent.EXTRA_SUBJECT) ?: "", "", 0)
         state.tab = 0
     }

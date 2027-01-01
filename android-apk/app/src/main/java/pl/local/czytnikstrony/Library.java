@@ -122,8 +122,12 @@ public final class Library {
         return null;
     }
 
-    String text(String id) {
-        File f = new File(dir, id + ".txt");
+    String text(String id) { return read(new File(dir, id + ".txt")); }
+
+    /** Oczyszczony HTML do trybu czytania; null dla własnego tekstu i starszych wpisów. */
+    String html(String id) { return read(new File(dir, id + ".html")); }
+
+    private static String read(File f) {
         if (!f.exists()) return null;
         try (InputStream in = new FileInputStream(f)) {
             byte[] b = new byte[(int) f.length()];
@@ -134,6 +138,7 @@ public final class Library {
     }
 
     boolean hasText(String id) { return new File(dir, id + ".txt").exists(); }
+    boolean hasHtml(String id) { return new File(dir, id + ".html").exists(); }
 
     // ── Zmiany ───────────────────────────────────────────────────────────
 
@@ -164,6 +169,12 @@ public final class Library {
         if (a == null || text == null) return;
         a.chars = text.length();
         writeText(id, text);
+        changed();
+    }
+
+    void setHtml(String id, String html) {
+        if (get(id) == null || html == null || html.isEmpty()) return;
+        write(id + ".html", html);
         changed();
     }
 
@@ -208,6 +219,8 @@ public final class Library {
         items.remove(a);
         //noinspection ResultOfMethodCallIgnored
         new File(dir, id + ".txt").delete();
+        //noinspection ResultOfMethodCallIgnored
+        new File(dir, id + ".html").delete();
         changed();
     }
 
@@ -219,8 +232,10 @@ public final class Library {
 
     // ── Pliki ────────────────────────────────────────────────────────────
 
-    private void writeText(String id, String text) {
-        try (OutputStream os = new FileOutputStream(new File(dir, id + ".txt"))) {
+    private void writeText(String id, String text) { write(id + ".txt", text); }
+
+    private void write(String name, String text) {
+        try (OutputStream os = new FileOutputStream(new File(dir, name))) {
             os.write(text.getBytes(StandardCharsets.UTF_8));
         } catch (Exception ignored) {}
     }

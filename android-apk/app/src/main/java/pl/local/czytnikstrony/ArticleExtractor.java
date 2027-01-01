@@ -1,43 +1,59 @@
 package pl.local.czytnikstrony;
 
 import android.annotation.SuppressLint;
+import android.content.Context;
 import android.os.Handler;
 import android.os.Looper;
 import android.webkit.WebChromeClient;
+import android.webkit.WebResourceRequest;
+import android.webkit.WebResourceResponse;
 import android.webkit.WebSettings;
 import android.webkit.WebView;
 import android.webkit.WebViewClient;
 
 import org.json.JSONObject;
 
+import java.io.ByteArrayOutputStream;
+import java.io.IOException;
+import java.io.InputStream;
+import java.nio.charset.StandardCharsets;
+
 /** Wczytuje stronę w (ukrytym) WebView i wyciąga z niej tytuł oraz treść artykułu. */
 public final class ArticleExtractor {
 
     public interface Callback {
         void onProgress(int percent);
-        void onResult(String title, String text, String errorOrNull);
+        void onResult(Page page, String errorOrNull);
     }
 
-    private static final String JS = "(function(){"
-        + "var junk='script,style,noscript,nav,aside,footer,form,button,iframe,svg,figure figcaption,"
-        + "[aria-hidden=\"true\"],[role=\"navigation\"],[role=\"complementary\"],.ad,.ads,.advert,"
-        + ".advertisement,.share,.social,.related,.newsletter,.comments,#comments,.cookie,.paywall';"
-        + "document.querySelectorAll(junk).forEach(function(e){e.style.display='none';});"
-        + "var sel=['article','[itemprop=\"articleBody\"]','[role=\"main\"]','main','.article-body',"
-        + "'.article-content','.post-content','.entry-content','.story-body','#article-body','.body-copy'];"
-        + "var root=null;"
-        + "for(var i=0;i<sel.length&&!root;i++){var el=document.querySelector(sel[i]);"
-        + " if(el&&el.innerText.trim().length>300)root=el;}"
-        + "if(!root){var best=null,bs=0;document.querySelectorAll('div,section').forEach(function(el){"
-        + " var t=el.innerText||'';if(t.length<200)return;"
-        + " var c=(el.className+' '+el.id).toLowerCase();"
-        + " if(/comment|sidebar|nav|footer|header|\\bad\\b|banner|widget|menu|cookie|popup|modal|overlay|related/.test(c))return;"
-        + " var s=el.querySelectorAll('p').length*4+t.length/80;if(s>bs){bs=s;best=el;}});root=best||document.body;}"
-        + "var h1=document.querySelector('h1');"
-        + "var og=document.querySelector('meta[property=\"og:title\"]');"
-        + "var title=(h1&&h1.innerText.trim())||(og&&og.content)||document.title||'';"
-        + "return JSON.stringify({title:title,text:root.innerText});"
-        + "})()";
+    /** Wynik wczytania strony. */
+    static final class Page {
+        String title = "";
+        String text = "";                 // dla lektora
+        String html = "";                 // oczyszczony HTML dla trybu czytania
+        boolean subscribersOnly = false;  // strona oznacza artykuł jako płatny
+    }
+
+    private static String script;
+
+    /** Readability (Mozilla) + własny skrypt, w osobnym zakresie, żeby nie kolidować ze stroną. */
+    private static synchronized String script(Context ctx) throws IOException {
+        if (script == null) {
+            script = "(function(){" + asset(ctx, "reader/Readability.js") + "\n"
+                + asset(ctx, "reader/extract.js") + "\nreturn czExtract();})()";
+        }
+        return script;
+    }
+
+    private static String asset(Context ctx, String path) throws IOException {
+        try (InputStream in = ctx.getAssets().open(path)) {
+            ByteArrayOutputStream out = new ByteArrayOutputStream();
+            byte[] b = new byte[16384];
+            int n;
+            while ((n = in.read(b)) > 0) out.write(b, 0, n);
+            return new String(out.toByteArray(), StandardCharsets.UTF_8);
+        }
+    }
 
     private final WebView web;
     private final Handler main = new Handler(Looper.getMainLooper());
@@ -65,6 +81,10 @@ public final class ArticleExtractor {
             @Override public void onProgressChanged(WebView v, int p) { if (my == session) cb.onProgress(p); }
         });
         web.setWebViewClient(new WebViewClient() {
+            @Override public WebResourceResponse shouldInterceptRequest(WebView v, WebResourceRequest r) {
+                return !r.isForMainFrame() && AdBlock.blocked(r.getUrl().getHost()) ? AdBlock.emptyResponse() : null;
+            }
+
             @Override public void onPageFinished(WebView view, String u) {
                 if (done[0] || my != session) return;
                 main.postDelayed(() -> {
@@ -83,22 +103,28 @@ public final class ArticleExtractor {
     }
 
     private void run(int my, Callback cb) {
-        web.evaluateJavascript(JS, value -> {
+        final String js;
+        try { js = script(web.getContext()); }
+        catch (IOException e) { cb.onResult(new Page(), "Nie udało się wczytać trybu czytania."); return; }
+        web.evaluateJavascript(js, value -> {
             if (my != session) return;
-            String title = "", text = "";
+            Page p = new Page();
             try {
                 String json = new JSONObject("{\"v\":" + value + "}").getString("v");
                 JSONObject o = new JSONObject(json);
-                title = o.optString("title", "").trim();
-                text = o.optString("text", "");
+                p.title = o.optString("title", "").trim();
+                p.text = o.optString("text", "");
+                p.html = o.optString("html", "");
+                p.subscribersOnly = o.optBoolean("subscribersOnly", false);
             } catch (Exception ignored) {}
-            text = Reader.cleanText(text);
-            if (text.length() < 40) {
-                cb.onResult(title, "", "Nie znaleziono tekstu. Strona może wymagać logowania.");
+            p.text = Reader.cleanText(p.text);
+            if (p.text.length() < 40) {
+                p.text = "";
+                cb.onResult(p, "Nie znaleziono tekstu. Strona może wymagać logowania.");
                 return;
             }
-            if (!title.isEmpty() && !text.startsWith(title)) text = title + "\n\n" + text;
-            cb.onResult(title, text, null);
+            if (!p.title.isEmpty() && !p.text.startsWith(p.title)) p.text = p.title + "\n\n" + p.text;
+            cb.onResult(p, null);
         });
     }
 

@@ -30,6 +30,7 @@ import androidx.compose.material.icons.rounded.Article
 import androidx.compose.material.icons.rounded.Bedtime
 import androidx.compose.material.icons.rounded.Forward10
 import androidx.compose.material.icons.rounded.Image
+import androidx.compose.material.icons.rounded.ImportContacts
 import androidx.compose.material.icons.rounded.KeyboardArrowDown
 import androidx.compose.material.icons.rounded.Pause
 import androidx.compose.material.icons.rounded.PlayArrow
@@ -113,6 +114,11 @@ fun PlayerScreen(state: AppState) {
                         Text("TERAZ CZYTANE", style = MaterialTheme.typography.labelSmall, color = cs.onSurfaceVariant)
                         Text(r.domain.ifEmpty { "Własny tekst" }, style = MaterialTheme.typography.labelLarge,
                             maxLines = 1, overflow = TextOverflow.Ellipsis)
+                    }
+                    state.library.get(r.articleId)?.let { a ->
+                        IconButton(onClick = { state.openReaderMode(a) }) {
+                            Icon(Icons.Rounded.ImportContacts, "Tryb czytania")
+                        }
                     }
                     IconButton(onClick = { showText = !showText }) {
                         Icon(if (showText) Icons.Rounded.Image else Icons.Rounded.Article,

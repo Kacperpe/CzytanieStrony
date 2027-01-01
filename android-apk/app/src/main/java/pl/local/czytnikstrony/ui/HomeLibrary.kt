@@ -30,6 +30,8 @@ import androidx.compose.material.icons.rounded.CheckCircle
 import androidx.compose.material.icons.rounded.Close
 import androidx.compose.material.icons.rounded.ContentPaste
 import androidx.compose.material.icons.rounded.Delete
+import androidx.compose.material.icons.rounded.ImportContacts
+import androidx.compose.material.icons.rounded.Login
 import androidx.compose.material.icons.rounded.Download
 import androidx.compose.material.icons.rounded.MoreVert
 import androidx.compose.material.icons.rounded.PlayArrow
@@ -179,6 +181,16 @@ private fun InputCard(state: AppState) {
                     Spacer(Modifier.width(6.dp))
                     Text("Później")
                 }
+            }
+            Spacer(Modifier.height(8.dp))
+            FilledTonalButton(
+                onClick = { state.readInput(state.input) },
+                enabled = state.input.isNotBlank(),
+                modifier = Modifier.fillMaxWidth().height(48.dp)
+            ) {
+                Icon(Icons.Rounded.ImportContacts, null)
+                Spacer(Modifier.width(8.dp))
+                Text("Tryb czytania bez reklam")
             }
         }
     }
@@ -353,6 +365,16 @@ fun ArticleRow(state: AppState, a: Library.Article) {
         Box {
             IconButton(onClick = { menu = true }) { Icon(Icons.Rounded.MoreVert, "Więcej") }
             DropdownMenu(expanded = menu, onDismissRequest = { menu = false }) {
+                DropdownMenuItem(
+                    text = { Text("Tryb czytania") },
+                    leadingIcon = { Icon(Icons.Rounded.ImportContacts, null) },
+                    onClick = { menu = false; state.openReaderMode(a) }
+                )
+                if (a.url.isNotEmpty()) DropdownMenuItem(
+                    text = { Text("Zaloguj się na stronie") },
+                    leadingIcon = { Icon(Icons.Rounded.Login, null) },
+                    onClick = { menu = false; state.login(a.url) }
+                )
                 DropdownMenuItem(
                     text = { Text(if (a.queued) "Usuń z kolejki" else "Czytaj później") },
                     leadingIcon = { Icon(if (a.queued) Icons.Rounded.Close else Icons.Rounded.Schedule, null) },
